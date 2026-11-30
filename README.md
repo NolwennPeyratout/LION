@@ -169,6 +169,39 @@ bash run_train_occ_action_llm_8_gpus_final.sh
 
 `scripts/convert_nuCaption_Llava.py` in DrivePI expects folders named `unilion_bev_feats_{split}`; either name the output folders accordingly or adapt `BEV_FEATURE_ROOT`/`feature_dir` there. Use the same folder names in all DrivePI configs.
 
+### CUDA troubleshooting on Slurm
+
+If export fails with `Not compiled with CUDA support` on the first batch,
+run this check **inside the same Slurm GPU job and Conda environment**.
+PyTorch can see a GPU even if a separate extension was built without CUDA.
+The nuScenes Mamba config uses both scatter operations below in the voxel encoder:
+
+```shell script
+nvidia-smi
+python - <<'PY'
+import torch
+
+print("PyTorch:", torch.__version__, "build CUDA:", torch.version.cuda, flush=True)
+print("CUDA available:", torch.cuda.is_available(), flush=True)
+values = torch.ones((2, 1), device="cuda")
+indices = torch.zeros(2, dtype=torch.long, device="cuda")
+import torch_scatter
+
+print("torch_scatter:", torch_scatter.__file__, flush=True)
+print("scatter_mean:", torch_scatter.scatter_mean(values, indices, dim=0))
+print("scatter_max:", torch_scatter.scatter_max(values, indices, dim=0)[0])
+PY
+```
+
+If the failure comes from `torch_scatter`, install a CUDA wheel matching
+the installed PyTorch and its **build CUDA version** from
+[PyG's wheel index](https://data.pyg.org/), or rebuild the extension with a
+toolkit compatible with that PyTorch build. Loading a CUDA module at runtime
+does not add CUDA support to an already installed CPU-only extension. If the
+probe passes, use the export traceback to identify the failing extension.
+Retry with `--max_samples 1 --workers 0` and a fresh temporary output directory
+before restarting the full export.
+
 ## TODO
 - [x] Release the paper.
 - [x] Release the code of LION on the Waymo.
