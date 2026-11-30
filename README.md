@@ -135,6 +135,40 @@ bash run_train_lion_for_kitti.sh
 
 For more details about LION, please refer to [GETTING_STARTED.md](docs/GETTING_STARTED.md) to learn more usage about LION.
 
+## Export BEV features for DrivePI
+
+[tools/extract_bev_features.py](tools/extract_bev_features.py) runs a trained LION model up to its 2D BEV backbone (the detection head is not executed) and writes one feature file per nuScenes sample in the format read by DrivePI (`np.load(path)['data'][0]`).
+
+For `lion_mamba_nusc_8x_1f_1x_one_stride_128dim.yaml` each sample is a `(1, 384, 180, 180)` array (`[1, C, H=y, W=x]`, 0.6 m per cell over [-54, 54] m), which matches the layout hard-coded in DrivePI. No training is needed. The checkpoint must be a complete LION checkpoint.
+
+```shell script
+conda activate lion
+cd /home/renault/repo/LION
+CUDA_VISIBLE_DEVICES=0 python tools/extract_bev_features.py \
+    --cfg_file tools/cfgs/lion_models/lion_mamba_nusc_8x_1f_1x_one_stride_128dim.yaml \
+    --ckpt ckpts/checkpoint_epoch_36_nus_mamba_2.pth \
+    --data_path /home/renault/repo/dataset/nuscenes \
+    --train_output_dir /home/renault/repo/dataset/nuscenes/lion_bev_feats_train \
+    --val_output_dir /home/renault/repo/dataset/nuscenes/lion_bev_feats_val \
+    --dtype float16 --workers 4
+```
+
+* Quick smoke test: add `--max_samples 3` (and write to a temporary folder).
+* Each output folder contains `<sample_token>.npz` files and a `manifest.jsonl` (token, frame id, shape, dtype, BEV bounds, meters per cell).
+* The script fails early if an output folder is not empty (use `--overwrite`), if the checkpoint does not match the encoder, if features are non-finite, or if the shape differs from `--expected_shape` (default `384 180 180`).
+* `--dtype float16` (default) reduces disk usage; use `float32` for full precision. `--no_compress` writes faster but larger files.
+* Features are exported with the test-time pipeline (no augmentation), a fixed seed and 10 sweeps, like `tools/test.py`.
+
+Then point DrivePI to the exported folders (`bev_feature_folder` in `configs/example/drivepi/pretrain_sms_0722_three_rh_05b.py` and `configs/_base_/datasets/bev_feature_qa_pretrain_0722_three.py`, plus the `unilion_bev_feats_val` paths used in the DrivePI evaluation scripts) and train as usual:
+
+```shell script
+conda activate drivepi
+cd /home/renault/repo/DrivePI
+bash run_train_occ_action_llm_8_gpus_final.sh
+```
+
+`scripts/convert_nuCaption_Llava.py` in DrivePI expects folders named `unilion_bev_feats_{split}`; either name the output folders accordingly or adapt `BEV_FEATURE_ROOT`/`feature_dir` there. Use the same folder names in all DrivePI configs.
+
 ## TODO
 - [x] Release the paper.
 - [x] Release the code of LION on the Waymo.
